@@ -197,7 +197,7 @@ def section2_html(steps, rules, checks):
 # ── content (from 1-vpc … 5-egress *.tf and README.md) ──────────────────────────────────────────
 HEADER = ("AWS Network Lab 1 — Transit Gateway Hub & Segmentation",
           "3 VPCs (shared hub · prod · dev) through one Transit Gateway; prod ⊥ dev enforced by two TGW route "
-          "tables; optional centralized egress via one NAT in shared · ap-southeast-1")
+          "tables; optional centralized egress via one NAT in shared; optional TGW peering to a 2nd region · ap-southeast-1")
 
 STEPS = [  # (name, folder, builds, role)
     ("VPC", "1-vpc/", "3 VPCs · public subnet · IGW · RT · SG", "main"),
@@ -205,6 +205,7 @@ STEPS = [  # (name, folder, builds, role)
     ("SSM", "3-ssm/", "IAM role + instance profile", "main"),
     ("EC2", "4-ec2/", "3 test hosts · t4g.micro · AL2023", "main"),
     ("Egress", "5-egress/  optional", "NAT + spoke private subnets", "opt"),
+    ("Region2", "6-region2-peering/  optional", "VPC+TGW in ap-northeast-1 · peering · static routes", "opt"),
 ]
 RULES = ("Invariants:", [
     "TGW default RT association + propagation disabled",
@@ -212,6 +213,7 @@ RULES = ("Invariants:", [
     "SG: ICMP from 10.0.0.0/8",
     "no SSH — SSM only",
     "egress off by default (enable_egress=false)",
+    "peering off by default (enable_peering=false) · no propagation, static route only",
 ])
 CHECKS = (("Verify", "via SSM sessions"), icon(SystemsManager), [
     ("T0", "describe-instance-information", "3 hosts Online", "mgmt"),
@@ -221,12 +223,14 @@ CHECKS = (("Verify", "via SSM sessions"), icon(SystemsManager), [
     ("T4", "dev → prod", "100% loss (symmetric)", "deny"),
     ("T5", "spoke-rt routes", "only 10.0.0.0/16 · shared-rt = prod + dev", "shared"),
     ("T6", "spoke-private → curl checkip", "IP == NAT EIP (egress on)", "opt"),
+    ("T7", "shared → region2 (peering)", "ping 0% loss (peering on)", "opt"),
 ])
 FOOTER = ("Cost & teardown", [
     "TGW ≈ $0.05/attachment-h × 3 + data",
     "3× t4g.micro ≈ $0.025/h",
     "3× public IPv4 ≈ $0.015/h",
-    "≈ $0.19/h → ./teardown.sh when done",
+    "+ region2 (optional): 1 more TGW + peering attachment + t4g.micro",
+    "≈ $0.19/h (core) → ./teardown.sh when done",
 ])
 
 # ── diagram ──────────────────────────────────────────────────────────────────────────────────────
@@ -245,7 +249,7 @@ with Diagram("", filename=OUT, outformat="png", show=False, direction="LR", grap
         txt("Legend:  ", 11, INK, bold=True)
         + txt("──▶ traffic path", 11, INK) + sep
         + txt("╌╌ blocked · no route (prod ⊥ dev)", 11, ROLE["deny"][0], bold=True) + sep
-        + txt("╌╌ optional egress", 11, ROLE["opt"][0], bold=True) + sep
+        + txt("╌╌ optional (egress · region2 peering)", 11, ROLE["opt"][0], bold=True) + sep
         + txt("RT", 11, ROLE["hub"][0], bold=True) + txt(" = route table", 11, MUTED) + sep
         + txt("main", 11, ROLE["main"][0], bold=True) + txt(" · ", 11, MUTED)
         + txt("hub", 11, ROLE["hub"][0], bold=True) + txt(" · ", 11, MUTED)
@@ -263,33 +267,46 @@ with Diagram("", filename=OUT, outformat="png", show=False, direction="LR", grap
                                          bgcolor=PANEL, margin="22")):
             # column 1 — spoke VPCs (flat cards; prod ⊥ dev shown as the red dashed edge below)
             with group("Spoke VPCs · prod + dev", "main"):
-                prod = node(card("prod · 10.1.0.0/16", ["public 10.1.0.0/24 · t4g.micro",
-                                                        "RT 0/0 → IGW · 10/8 → TGW"], "main", icon(EC2Instance)))
-                prod_p = node(card("prod-private · 10.1.100.0/24", ["no public IP · RT 0/0 → TGW"],
-                                   "opt", icon(EC2Instance), tagged="OPTIONAL"))
-                dev = node(card("dev · 10.2.0.0/16", ["public 10.2.0.0/24 · t4g.micro",
-                                                      "RT 0/0 → IGW · 10/8 → TGW"], "main", icon(EC2Instance)))
-                dev_p = node(card("dev-private · 10.2.100.0/24", ["no public IP · RT 0/0 → TGW"],
-                                  "opt", icon(EC2Instance), tagged="OPTIONAL"))
+                prod = node(card("prod · 10.1.0.0/16", ["t4g.micro · AL2023"], "main", icon(EC2Instance),
+                                 rows=[("10.1.0.0/24", "public subnet · AZ a", "main"),
+                                       ("0.0.0.0/0", "→ Internet Gateway", "main"),
+                                       ("10.0.0.0/8", "→ TGW attachment", "main")]))
+                prod_p = node(card("prod-private · 10.1.100.0/24", ["no public IP"], "opt", icon(EC2Instance),
+                                   tagged="OPTIONAL", rows=[("10.1.100.0/24", "private subnet · AZ a", "opt"),
+                                                            ("0.0.0.0/0", "→ TGW (egress)", "opt")]))
+                dev = node(card("dev · 10.2.0.0/16", ["t4g.micro · AL2023"], "main", icon(EC2Instance),
+                                rows=[("10.2.0.0/24", "public subnet · AZ a", "main"),
+                                      ("0.0.0.0/0", "→ Internet Gateway", "main"),
+                                      ("10.0.0.0/8", "→ TGW attachment", "main")]))
+                dev_p = node(card("dev-private · 10.2.100.0/24", ["no public IP"], "opt", icon(EC2Instance),
+                                  tagged="OPTIONAL", rows=[("10.2.100.0/24", "private subnet · AZ a", "opt"),
+                                                           ("0.0.0.0/0", "→ TGW (egress)", "opt")]))
             # column 2 — transit gateway
             with group("Transit Gateway · default RT assoc/prop disabled", "hub"):
-                tgw = node(card("TGW hub", ["one VPC attachment per VPC",
-                                            "spokes attach in public subnet"], "hub", icon(TransitGateway),
-                                width=300))
+                tgw = node(card("TGW hub", ["attachments — one ENI per VPC:"], "hub", icon(TransitGateway),
+                                width=300, rows=[("prod attachment", "ENI in prod public subnet", "main"),
+                                                  ("dev attachment", "ENI in dev public subnet", "main"),
+                                                  ("shared attachment", "ENI in TGW subnet 255.0/24", "shared"),
+                                                  ("peering (region2)", "requester · accepter ap-northeast-1", "opt")]))
                 spoke_rt = node(card("spoke-rt", ["assoc: prod, dev"], "hub", letter="RT", width=300,
                                      rows=[("10.0.0.0/16", "shared · propagated", "hub"),
                                            ("0.0.0.0/0", "shared · static (egress)", "opt")]))
-                shared_rt = node(card("shared-rt", ["assoc: shared"], "hub", letter="RT", width=300,
+                shared_rt = node(card("shared-rt", ["assoc: shared, peering attachment"], "hub", letter="RT", width=300,
                                       rows=[("10.1.0.0/16", "prod · propagated", "hub"),
-                                            ("10.2.0.0/16", "dev · propagated", "hub")]))
+                                            ("10.2.0.0/16", "dev · propagated", "hub"),
+                                            ("10.99.0.0/16", "region2 · static (peering)", "opt")]))
 
             # column 3 — shared hub VPC
             with group("VPC shared · 10.0.0.0/16 · hub", "shared"):
-                tgw_sub = node(card("TGW subnet", ["10.0.255.0/24 · shared attachment",
-                                                   "RT 0/0 → NAT (egress)"], "shared",
-                                    icon(TransitGatewayAttachment)))
-                shared = node(card("shared", ["public 10.0.0.0/24 · t4g.micro", "RT 0/0 → IGW · 10/8 → TGW",
-                                              "reaches prod + dev"], "shared", icon(EC2Instance)))
+                tgw_sub = node(card("TGW subnet", ["dedicated — ENI for the shared attachment"], "shared",
+                                    icon(TransitGatewayAttachment),
+                                    rows=[("10.0.255.0/24", "attachment subnet · AZ a", "shared"),
+                                          ("0.0.0.0/0", "→ NAT Gateway (egress)", "opt")]))
+                shared = node(card("shared", ["t4g.micro · AL2023 · reaches prod + dev"], "shared",
+                                    icon(EC2Instance),
+                                    rows=[("10.0.0.0/24", "public subnet · AZ a", "shared"),
+                                          ("0.0.0.0/0", "→ Internet Gateway", "shared"),
+                                          ("10.0.0.0/8", "→ TGW attachment", "shared")]))
                 nat = node(card("NAT Gateway", ["in public 10.0.0.0/24 + EIP", "one egress for all spokes"],
                                 "opt", icon(NATGateway), tagged="OPTIONAL"))
 
@@ -308,6 +325,21 @@ with Diagram("", filename=OUT, outformat="png", show=False, direction="LR", grap
                                                  "AmazonSSMManagedInstanceCore"], "mgmt", icon(IAMRole),
                                  width=300))
 
+            # column 6 — region 2, peered to the hub's shared-rt (optional)
+            with group("Region 2 · ap-northeast-1 · optional", "opt"):
+                region2_tgw = node(card("TGW region2", ["attachments:"],
+                                        "opt", icon(TransitGateway), width=300,
+                                        rows=[("VPC attachment", "ENI in region2 public subnet", "opt"),
+                                              ("peering accepter", "pairs with home TGW peering", "opt")]))
+                region2_rt = node(card("region2-rt", ["assoc: VPC attachment, peering accepter"],
+                                       "opt", letter="RT", width=300,
+                                       rows=[("10.0.0.0/16", "home shared · static (peering)", "opt")]))
+                region2 = node(card("region2 · 10.99.0.0/16", ["t4g.micro · AL2023"], "opt",
+                                    icon(EC2Instance), width=300, tagged="OPTIONAL",
+                                    rows=[("10.99.0.0/24", "public subnet · AZ a", "opt"),
+                                          ("0.0.0.0/0", "→ Internet Gateway", "opt"),
+                                          ("10.0.0.0/8", "→ TGW attachment", "opt")]))
+
             # main path: spokes ↔ hub (10/8 → TGW)
             flow(prod, tgw, "main")
             flow(dev, tgw, "main")
@@ -323,10 +355,14 @@ with Diagram("", filename=OUT, outformat="png", show=False, direction="LR", grap
             flow(tgw_sub, nat, "opt", dashed=True, constraint=False)
             flow(nat, igw, "opt", dashed=True)
             flow(igw, inet, "opt", dashed=True, constraint=False)
+            # optional TGW peering to region2 — static route only, no propagation (shared_rt /
+            # region2-rt rows above carry the actual route; this edge is the attachment path)
+            flow(tgw, region2_tgw, "opt", dashed=True, constraint=False)
+            flow(region2_tgw, region2, "opt", dashed=True)
             # column ordering only: within a rank=same column (LR) a flat edge a → b puts b ABOVE a,
             # so each list below is written top → bottom and wired in reverse.
             for col in [[prod, dev, prod_p, dev_p], [tgw, spoke_rt, shared_rt],
-                        [nat, tgw_sub, shared], [ssm, role]]:
+                        [nat, tgw_sub, shared], [ssm, role], [region2_tgw, region2_rt, region2]]:
                 for upper, lower in zip(col, col[1:]):
                     lower >> Edge(style="invis") >> upper
             igw >> Edge(style="invis") >> ssm
