@@ -94,8 +94,14 @@ connections {
     proposals = aes128-sha1-modp1024,aes256-sha256-modp2048
     # DPD so a dead tunnel is detected quickly (feeds BGP failover).
     dpd_delay = 10s
-    local  { auth = psk; id = $STRONGSWAN_EIP }
-    remote { auth = psk; id = $T1_OUTSIDE }
+    local {
+      auth = psk
+      id   = $STRONGSWAN_EIP
+    }
+    remote {
+      auth = psk
+      id   = $T1_OUTSIDE
+    }
     children {
       aws-tunnel1 {
         local_ts  = 0.0.0.0/0
@@ -117,8 +123,14 @@ connections {
     remote_addrs = $T2_OUTSIDE
     proposals = aes128-sha1-modp1024,aes256-sha256-modp2048
     dpd_delay = 10s
-    local  { auth = psk; id = $STRONGSWAN_EIP }
-    remote { auth = psk; id = $T2_OUTSIDE }
+    local {
+      auth = psk
+      id   = $STRONGSWAN_EIP
+    }
+    remote {
+      auth = psk
+      id   = $T2_OUTSIDE
+    }
     children {
       aws-tunnel2 {
         local_ts  = 0.0.0.0/0
