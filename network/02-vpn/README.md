@@ -238,6 +238,11 @@ This lab's AWS resource wiring (VPC/TGW/CGW/VPN/routes/EC2) is standard and `tof
 the **appliance config is best-effort and WILL likely need live tuning**. The VPN won't come up purely
 from `tofu apply` until these are confirmed on a real deploy:
 
+- **Package source** — ✅ confirmed live: AL2023's core `dnf` repo does NOT carry `strongswan`/`frr`
+  (`No match for argument`), and EPEL is **not** binary-compatible with AL2023 (don't force it with
+  `rpm --nodeps` — unsupported, resolves slowly/weirdly against incompatible metadata). Fix: install
+  `spal-release` first (AWS's own EPEL9-derived repo built for AL2023) — both packages confirmed
+  present there for `aarch64`. Already fixed in `user_data.sh.tftpl`.
 - **strongSwan swanctl.conf** — AL2023 ships strongSwan 5.9 with the swanctl/vici backend (not legacy
   `ipsec.conf`). Verify the service unit name (`strongswan` vs `strongswan-swanctl`), that
   `swanctl --load-all` actually loads both connections, and that the **PSK `id-aws`** matching (keyed

@@ -27,6 +27,7 @@ resource "aws_instance" "strongswan" {
     amazon_side_asn    = local.no.amazon_side_asn
     aws_cidr           = local.aws_cidr
     onprem_cidr        = local.onprem_cidr
+    strongswan_eip     = local.no.strongswan_eip
   })
   # Re-render + replace the box if any tunnel parameter changes.
   user_data_replace_on_change = true

@@ -7,9 +7,9 @@ data "terraform_remote_state" "vpn" {
   config  = { bucket = "network-iac-tfstate", key = "02-vpn/3-vpn/terraform.tfstate", region = "ap-southeast-1" }
 }
 
-# Latest Amazon Linux 2023 (arm64) — same base image as the test hosts. strongSwan and FRR are both
-# in the AL2023 default repos for arm64, so the t4g.micro appliance installs them via dnf. (If you
-# prefer an x86 base for any package, swap this param to ...-x86_64 and the instance_type to t3.micro.)
+# Latest Amazon Linux 2023 (arm64) — same base image as the test hosts. strongSwan/FRR are NOT in the
+# AL2023 core repo — user_data installs SPAL (spal-release) first, which carries both for arm64.
+# (If you prefer an x86 base for any package, swap this param to ...-x86_64 and the instance_type to t3.micro.)
 data "aws_ssm_parameter" "al2023" {
   name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
 }

@@ -33,6 +33,7 @@ ONPREM_ASN="${onprem_bgp_asn}"        # 65000
 AWS_ASN="${amazon_side_asn}"          # 64512
 AWS_CIDR="${aws_cidr}"                # 10.10.0.0/16  (learned from AWS; informational)
 ONPREM_CIDR="${onprem_cidr}"          # 192.168.0.0/16 (we advertise this)
+STRONGSWAN_EIP="${strongswan_eip}"    # our Customer Gateway identity — what AWS's CGW record knows us as
 
 # inside addresses arrive as bare IPs; AWS inside links are /30.
 T1_CGW_IP="$${T1_CGW_IN%%/*}"
@@ -41,7 +42,12 @@ T1_VGW_IP="$${T1_VGW_IN%%/*}"
 T2_VGW_IP="$${T2_VGW_IN%%/*}"
 
 # --- packages --------------------------------------------------------------------------------
+# AL2023 core repo does NOT carry strongswan/frr. EPEL is not binary-compatible with AL2023
+# (confirmed: AWS docs say no EPEL release is compatible) — use SPAL (Supplementary Packages for
+# Amazon Linux), AWS's own EPEL9-derived repo built specifically for AL2023. Both packages are
+# confirmed present in SPAL for aarch64/x86_64.
 dnf -y update
+dnf -y install spal-release
 dnf -y install strongswan frr iproute tcpdump bind-utils
 
 # --- kernel: forwarding + loosen rp_filter (asymmetric paths over 2 tunnels) ------------------
@@ -74,8 +80,11 @@ create_vti vti2 200 "$LOCAL_IP" "$T2_OUTSIDE" "$T2_CGW_IP"
 # =============================================================================================
 #  strongSwan (swanctl.conf) — 2 connections, IKEv2, AWS-compatible proposals, fwmark per tunnel
 # =============================================================================================
-mkdir -p /etc/swanctl/conf.d
-cat >/etc/swanctl/swanctl.conf <<EOF
+# This strongSwan build (AL2023/SPAL) uses sysconfdir=/etc/strongswan, so swanctl looks for config
+# under /etc/strongswan/swanctl/ — NOT the upstream-default /etc/swanctl/ (confirmed live: charon logs
+# "no files found matching '/etc/strongswan/swanctl/conf.d/*.conf'" when written to the wrong path).
+mkdir -p /etc/strongswan/swanctl/conf.d
+cat >/etc/strongswan/swanctl/swanctl.conf <<EOF
 connections {
   aws-tunnel1 {
     version = 2
@@ -85,8 +94,8 @@ connections {
     proposals = aes128-sha1-modp1024,aes256-sha256-modp2048
     # DPD so a dead tunnel is detected quickly (feeds BGP failover).
     dpd_delay = 10s
-    local  { auth = psk }
-    remote { auth = psk }
+    local  { auth = psk; id = $STRONGSWAN_EIP }
+    remote { auth = psk; id = $T1_OUTSIDE }
     children {
       aws-tunnel1 {
         local_ts  = 0.0.0.0/0
@@ -108,8 +117,8 @@ connections {
     remote_addrs = $T2_OUTSIDE
     proposals = aes128-sha1-modp1024,aes256-sha256-modp2048
     dpd_delay = 10s
-    local  { auth = psk }
-    remote { auth = psk }
+    local  { auth = psk; id = $STRONGSWAN_EIP }
+    remote { auth = psk; id = $T2_OUTSIDE }
     children {
       aws-tunnel2 {
         local_ts  = 0.0.0.0/0
@@ -127,16 +136,18 @@ connections {
 
 secrets {
   ike-tunnel1 {
-    id-aws   = $T1_OUTSIDE
-    secret   = "$T1_PSK"
+    id-localhost = $STRONGSWAN_EIP
+    id-aws       = $T1_OUTSIDE
+    secret       = "$T1_PSK"
   }
   ike-tunnel2 {
-    id-aws   = $T2_OUTSIDE
-    secret   = "$T2_PSK"
+    id-localhost = $STRONGSWAN_EIP
+    id-aws       = $T2_OUTSIDE
+    secret       = "$T2_PSK"
   }
 }
 EOF
-chmod 600 /etc/swanctl/swanctl.conf
+chmod 600 /etc/strongswan/swanctl/swanctl.conf
 
 systemctl enable strongswan
 systemctl restart strongswan
